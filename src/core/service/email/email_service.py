@@ -1,3 +1,4 @@
+import os
 import smtplib
 from email import encoders
 from email.mime.application import MIMEApplication
@@ -10,6 +11,7 @@ from pathlib import Path
 from src.core.exception.error_no import ErrorNo
 from src.core.exception.exceptions import NotFoundException
 from src.core.service.email.email import EMessage
+from src.core.service.email.sequenzy import send_via_sequenzy
 
 
 class EmailService:
@@ -26,6 +28,33 @@ class EmailService:
         self.app_password = app_password
 
     def send_email(self, message: EMessage) -> None:
+        provider = (os.getenv("EMAIL_PROVIDER") or "").strip().lower()
+        sequenzy_key = (os.getenv("SEQUENZY_API_KEY") or "").strip()
+        use_sequenzy = provider == "sequenzy" or (
+            provider != "smtp" and bool(sequenzy_key) and not self.smtp_server
+        )
+        if use_sequenzy:
+            if not sequenzy_key:
+                raise ValueError("SEQUENZY_API_KEY is required when EMAIL_PROVIDER=sequenzy")
+            for file_path in message.attachments:
+                if not Path(file_path).exists():
+                    raise NotFoundException(
+                        error_no=ErrorNo.EMAIL_ATTACHMENT_NOT_FOUND, message=f"File not found: {file_path}"
+                    )
+            send_via_sequenzy(
+                api_key=sequenzy_key,
+                from_email=os.getenv("SEQUENZY_FROM") or self.from_email,
+                to=message.to,
+                subject=message.subject,
+                body=message.body,
+                body_type=message.body_type,
+                cc=message.cc or None,
+                bcc=message.bcc or None,
+                attachment_paths=message.attachments or None,
+                api_url=os.getenv("SEQUENZY_API_URL"),
+            )
+            return
+
         msg = MIMEMultipart()
         msg["From"] = self.from_email
         msg["To"] = message.to if isinstance(message.to, str) else ", ".join(message.to)
